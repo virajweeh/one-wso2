@@ -76,32 +76,36 @@ function TypingDots() {
   );
 }
 
-// Copies the answer as plain text (no Markdown symbols), and says "Copied" in a
-// polite live region as well as the tooltip, so screen readers hear it too.
+// Copies the answer as plain text (no Markdown symbols), and says "Copied" (or,
+// when the browser refuses, "Couldn't copy") in a polite live region as well as
+// the tooltip, so screen readers hear it too. A refusal is logged by its error
+// type only, never with the answer.
 function CopyButton({ text }: { text: string }): JSX.Element {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"Copied" | "Couldn't copy" | null>(null);
   return (
     <>
-      <Tooltip title={copied ? "Copied" : "Copy answer"}>
+      <Tooltip title={result ?? "Copy answer"}>
         <IconButton
           size="small"
           aria-label="Copy answer"
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(answerPlainText(text));
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            } catch {
-              /* clipboard blocked */
+              setResult("Copied");
+            } catch (error) {
+              const name = typeof error === "object" && error !== null && "name" in error ? String(error.name) : typeof error;
+              console.warn("Novera: copying an answer failed", name);
+              setResult("Couldn't copy");
             }
+            setTimeout(() => setResult(null), 1500);
           }}
           sx={{ color: "text.secondary" }}
         >
-          {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          {result === "Copied" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
         </IconButton>
       </Tooltip>
       <Box component="span" role="status" sx={VISUALLY_HIDDEN}>
-        {copied ? "Copied" : ""}
+        {result ?? ""}
       </Box>
     </>
   );

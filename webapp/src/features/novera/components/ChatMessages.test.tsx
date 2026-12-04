@@ -41,7 +41,16 @@ function renderMessages(props: Partial<Parameters<typeof ChatMessages>[0]> = {})
   return { onAsk, onOpenLink };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Fixes only the date ("today" is 4 December 2026); timers stay real. */
+const frozenIn2026 = () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 4, 15, 0));
+};
 
 describe("ChatMessages", () => {
   it("an empty chat greets and offers starter questions, which ask Novera", async () => {
@@ -92,6 +101,8 @@ describe("ChatMessages", () => {
   });
 
   it("shows when a refusal or error was said, with the date for an older one", () => {
+    // "Today" is fixed in 2026: from 2027 a January 2026 message would also show its year.
+    frozenIn2026();
     const at = "2026-01-15T09:15:00Z";
     renderMessages({
       messages: [msg("1", { text: "Out of scope.", outOfScope: true, at }), msg("2", { text: "Failed.", error: true, at })],
@@ -103,6 +114,8 @@ describe("ChatMessages", () => {
   });
 
   it("shows the date as well as the time for a message that isn't from today", () => {
+    // "Today" is fixed in 2026: from 2027 a January 2026 message would also show its year.
+    frozenIn2026();
     const at = "2026-01-15T09:15:00Z";
     renderMessages({ messages: [msg("1", { role: "user", text: "Old question", at })] });
     // Built with the same Intl options as the component, so any locale passes.
@@ -149,14 +162,18 @@ describe("ChatMessages", () => {
     }
   });
 
-  it("a blocked clipboard is ignored", async () => {
-    const writeText = vi.fn(async () => Promise.reject(new Error("blocked")));
+  it("a blocked clipboard says it couldn't copy, and logs the error type without the answer", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const writeText = vi.fn(async () => Promise.reject(new DOMException("denied", "NotAllowedError")));
     const user = withClipboard(writeText);
-    renderMessages({ messages: [msg("1", { text: "The answer." })] });
+    renderMessages({ messages: [msg("1", { text: "The confidential answer." })] });
     await user.click(screen.getByRole("button", { name: "Copy answer" }));
     expect(writeText).toHaveBeenCalled();
+    await waitFor(() => expect(screen.getAllByRole("status").some((s) => s.textContent === "Couldn't copy")).toBe(true));
     await user.hover(screen.getByRole("button", { name: "Copy answer" }));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copy answer");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Couldn't copy");
+    expect(warn).toHaveBeenCalledWith("Novera: copying an answer failed", "NotAllowedError");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("confidential");
   });
 
   it("announces Thinking… in a live region that is always on the page", () => {

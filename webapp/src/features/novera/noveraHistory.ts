@@ -118,20 +118,28 @@ export function pruneExpiredHistory(now = Date.now()): void {
     return;
   }
   // One account at a time: a broken key must not stop the others being pruned.
-  for (const key of keys) {
+  for (const key of keys) pruneKey(key, now);
+}
+
+/**
+ * Drops one account's expired chats, reading its list from storage now and
+ * writing only when something expired, so it never overwrites a newer save.
+ */
+function pruneKey(key: string, now = Date.now()): void {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return;
+    const parsed: unknown = JSON.parse(raw);
+    const kept = Array.isArray(parsed) ? parsed.filter(isChat).filter((c) => isRecent(c, now)) : [];
+    if (kept.length === 0) window.localStorage.removeItem(key);
+    else if (Array.isArray(parsed) && kept.length !== parsed.length) window.localStorage.setItem(key, JSON.stringify(kept));
+  } catch (error) {
+    // Not JSON: nothing in it can be shown, so it goes.
+    warn("pruning an account", error);
     try {
-      const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
-      const kept = Array.isArray(parsed) ? parsed.filter(isChat).filter((c) => isRecent(c, now)) : [];
-      if (kept.length === 0) window.localStorage.removeItem(key);
-      else if (Array.isArray(parsed) && kept.length !== parsed.length) window.localStorage.setItem(key, JSON.stringify(kept));
-    } catch (error) {
-      // Not JSON: nothing in it can be shown, so it goes.
-      warn("pruning an account", error);
-      try {
-        window.localStorage.removeItem(key);
-      } catch {
-        /* storage blocked: already logged */
-      }
+      window.localStorage.removeItem(key);
+    } catch {
+      /* storage blocked: already logged */
     }
   }
 }
@@ -225,8 +233,9 @@ function load(sub: string): Chat[] | null {
  * until it accepts. If none fit, the key is removed rather than left as it was:
  * a stale copy would bring back a chat the user had just deleted.
  */
-function save(sub: string, chats: Chat[]) {
-  if (signedOut) return;
+function save(sub: string, chats: Chat[]): boolean {
+  // After a sign-out nothing is saved, on purpose: not a failure.
+  if (signedOut) return true;
   const key = keyFor(sub);
   let list = chats.slice(0, MAX_CHATS).map(trimMessages);
   let json = JSON.stringify(list);
@@ -234,18 +243,23 @@ function save(sub: string, chats: Chat[]) {
     list = list.slice(0, -1);
     json = JSON.stringify(list);
   }
+  // The browser's last error, if any: a save that had to drop chats (or all of
+  // them) is logged once, whether or not the last attempt worked.
+  let failure: unknown;
   for (;;) {
     try {
       if (list.length === 0) window.localStorage.removeItem(key);
       else window.localStorage.setItem(key, json);
       window.dispatchEvent(new CustomEvent(HISTORY_SAVED_EVENT, { detail: key }));
-      return;
+      if (failure === undefined) return true;
+      warn("saving", failure);
+      return false;
     } catch (error) {
       // Blocked, or full (QuotaExceededError): try again without the oldest chat.
-      // Logged once, when nothing more can be dropped, not on every retry.
+      failure = error;
       if (list.length === 0) {
-        warn("saving", error);
-        return;
+        warn("saving", failure);
+        return false;
       }
       list = list.slice(0, -1);
       json = JSON.stringify(list);
@@ -275,10 +289,21 @@ export function useNoveraHistory() {
   // The chats in memory, whose they are, and whether an account was ever known
   // here. Nothing is read or saved until the account is known; until then the
   // chat still works, from memory only.
-  const [history, setHistory] = useState<{ sub: string | null; chats: Chat[]; everKnown: boolean }>(() => ({
+  // `pending`: chats asked before the account was known, still to be added to
+  // its saved history. `memoryOnly`: a save failed (storage full or blocked), so
+  // this tab keeps its chats in memory from then on (see setChats).
+  const [history, setHistory] = useState<{
+    sub: string | null;
+    chats: Chat[];
+    everKnown: boolean;
+    pending: Chat[];
+    memoryOnly: boolean;
+  }>(() => ({
     sub,
     chats: sub ? (load(sub) ?? []) : [],
     everKnown: sub !== null,
+    pending: [],
+    memoryOnly: false,
   }));
 
   // The account changed (set while rendering, as React recommends for state
@@ -289,23 +314,16 @@ export function useNoveraHistory() {
   // either.
   if (history.sub !== sub) {
     const kept = history.sub === null && !history.everKnown ? history.chats : [];
-    setHistory({ sub, chats: sub ? [...kept, ...(load(sub) ?? [])] : [], everKnown: history.everKnown || sub !== null });
+    setHistory({
+      sub,
+      chats: sub ? [...kept, ...(load(sub) ?? [])] : [],
+      everKnown: history.everKnown || sub !== null,
+      pending: sub ? kept : [],
+      memoryOnly: false,
+    });
   }
 
   const chats = history.chats;
-  // Saved once when the account becomes known: what was asked before then, and
-  // the loaded list without its expired chats. Each later change saves itself.
-  // Once per account, not once per effect run: React runs effects a second time
-  // in StrictMode (development), and that second run would save this render's
-  // list over a chat added since, e.g. the question the search hands to Novera,
-  // sent by the window's own effect in between, which then disappeared.
-  const savedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!history.sub || savedFor.current === history.sub) return;
-    savedFor.current = history.sub;
-    save(history.sub, history.chats);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the account changes
-  }, [history.sub]);
 
   // A sign-out in this tab empties the chats shown, as well as the storage.
   // Another tab's change to this account's history (the `storage` event fires
@@ -316,7 +334,8 @@ export function useNoveraHistory() {
   useEffect(() => {
     if (!sub) return;
     const clear = () => setHistory((h) => ({ ...h, chats: [] }));
-    const reload = () => setHistory((h) => ({ ...h, chats: load(sub) ?? h.chats }));
+    // Once memory-only, storage no longer holds this tab's chats, so it isn't read back.
+    const reload = () => setHistory((h) => (h.memoryOnly ? h : { ...h, chats: load(sub) ?? h.chats }));
     const onStorage = (e: StorageEvent) => {
       if (e.key === null || e.key === keyFor(sub)) reload();
     };
@@ -340,20 +359,45 @@ export function useNoveraHistory() {
   // moment ago, whose storage event hasn't arrived yet, is never overwritten.
   // Until the account is known (or if storage can't be read), the change applies
   // to the chats in memory.
+  //
+  // When a save fails (storage full or blocked), storage no longer holds what
+  // this tab shows: the next change would read a list without the open chat,
+  // and its answer would be lost. So from then on this tab works from memory
+  // only, for the rest of the session: it neither saves (which could bring back
+  // a chat another tab deleted) nor reads storage back.
   const owner = history.sub;
+  const memoryOnly = history.memoryOnly;
   const setChats = useCallback(
     (change: (list: Chat[]) => Chat[]) => {
-      const stored = owner ? load(owner) : null;
+      const stored = owner && !memoryOnly ? load(owner) : null;
       if (owner && stored) {
         const next = change(stored);
-        save(owner, next);
-        setHistory((h) => (h.sub === owner ? { ...h, chats: next } : h));
+        const saved = save(owner, next);
+        setHistory((h) => (h.sub === owner ? { ...h, chats: next, memoryOnly: h.memoryOnly || !saved } : h));
       } else {
         setHistory((h) => ({ ...h, chats: change(h.chats) }));
       }
     },
-    [owner],
+    [owner, memoryOnly],
   );
+
+  // Once the account is known: its expired chats are dropped from storage, and
+  // the chats asked before then (already shown, see above) are saved to it. Both
+  // read the list in storage now and write only when something changes, so a
+  // newer save by another tab is never overwritten. Each pending list is saved
+  // once (the ref survives React's second effect run in StrictMode), and a chat
+  // already in storage isn't added again.
+  const pending = history.pending;
+  const added = useRef<Chat[] | null>(null);
+  useEffect(() => {
+    if (!owner) return;
+    pruneKey(keyFor(owner));
+    if (pending.length === 0 || added.current === pending) return;
+    added.current = pending;
+    const stored = load(owner);
+    const missing = stored ? pending.filter((p) => !stored.some((c) => c.id === p.id)) : [];
+    if (stored && missing.length > 0) save(owner, [...missing, ...stored]);
+  }, [owner, pending]);
 
   /** Applies `change` to one chat and moves it to the top. */
   const updateChat = useCallback((id: string, change: (c: Chat) => Chat) => {

@@ -21,22 +21,49 @@
  * ``` fences go. List markers ("1.", "-") and line breaks are kept.
  */
 export function answerPlainText(markdown: string): string {
-  let inCode = false;
+  // The open code block's fence length (0: not in one).
+  let fence = 0;
   const lines: string[] = [];
   for (const line of markdown.replace(/\r\n/g, "\n").split("\n")) {
-    if (/^\s*```/.test(line)) {
-      inCode = !inCode;
+    if (fence) {
+      if (closesFence(line, fence)) fence = 0;
+      // Inside a code block every line is copied as written ("# install", "**x**", "```").
+      else lines.push(line);
       continue;
     }
-    // Inside a code block every line is copied as written ("# install", "**x**").
+    const opened = opensFence(line);
+    if (opened) {
+      fence = opened;
+      continue;
+    }
+    // Outside code: the same bold rule as the answer ("**2 * 3**" → "2 * 3").
     lines.push(
-      inCode
-        ? line
-        : line
-            .replace(/^(\s*)#{1,4}\s+/, "$1")
-            .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1")
-            .replace(/\*\*([^*]+)\*\*/g, "$1"),
+      line
+        .replace(/^(\s*)#{1,4}\s+/, "$1")
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1")
+        .replace(/\*\*(.+?)\*\*/g, "$1"),
     );
   }
-  return lines.join("\n").trim();
+  // Blank lines at the start and end go; spaces don't, so a code block's
+  // indentation is copied as it is.
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.join("\n");
+}
+
+/**
+ * A line that opens a code block: three or more backticks, then an optional
+ * language. Returns the number of backticks (0 when it doesn't open one).
+ */
+export function opensFence(line: string): number {
+  return /^\s*(`{3,})[^`]*$/.exec(line)?.[1].length ?? 0;
+}
+
+/**
+ * Whether `line` closes a block opened with `length` backticks: at least as
+ * many backticks and nothing else, so a shorter fence inside stays code.
+ */
+export function closesFence(line: string, length: number): boolean {
+  const m = /^\s*(`{3,})\s*$/.exec(line);
+  return m !== null && m[1].length >= length;
 }

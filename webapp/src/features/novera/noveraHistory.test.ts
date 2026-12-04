@@ -501,3 +501,66 @@ describe("Novera chat history in StrictMode (as the app runs in development)", (
     expect(localStorage.getItem(KEY_A)).toContain("handed over by the search");
   });
 });
+
+describe("Novera chat history: storage full, and the account becoming known", () => {
+  const storageFull = () =>
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+
+  it("keeps the open chat, and its answer, when storage is full", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { result } = renderHook(() => useNoveraHistory());
+    storageFull();
+    act(() => result.current.addChat(chat("a", "asked while storage is full")));
+    // The answer arrives: it must find its chat, though storage has none.
+    act(() =>
+      result.current.updateChat("a", (c) => ({
+        ...c,
+        messages: [...c.messages, { id: "a-2", role: "novera", text: "the answer", at: new Date().toISOString() }],
+      })),
+    );
+    expect(result.current.chats.map((c) => c.id)).toEqual(["a"]);
+    expect(result.current.chats[0].messages.map((m) => m.text)).toEqual(["asked while storage is full", "the answer"]);
+  });
+
+  it("once storage is full, another tab's change doesn't wipe this tab's chats", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { result } = renderHook(() => useNoveraHistory());
+    storageFull();
+    act(() => result.current.addChat(chat("a", "kept in memory")));
+    otherTabWrote(KEY_A, null);
+    expect(result.current.chats.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("logs once when storage is full and every chat had to be dropped, though removing the key worked", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { result } = renderHook(() => useNoveraHistory());
+    storageFull();
+    act(() => result.current.addChat(chat("a", "my HR question")));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Novera history: saving failed", "QuotaExceededError");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("HR question");
+  });
+
+  it("saves a chat asked before the account was known without overwriting another tab's newer save", () => {
+    subState = { status: "loading" };
+    const { result, rerender } = renderHook(() => useNoveraHistory());
+    act(() => result.current.addChat(chat("early", "asked before sign-in finished")));
+    // Meanwhile another tab saved a chat for this account.
+    localStorage.setItem(KEY_A, JSON.stringify([chat("other-tab", "saved by another tab")]));
+    subState = { status: "ready", sub: "account-a" };
+    rerender();
+    expect(storedFor().map((c) => c.id).sort()).toEqual(["early", "other-tab"]);
+    expect(result.current.chats.map((c) => c.id).sort()).toEqual(["early", "other-tab"]);
+  });
+
+  it("writes nothing when the account becomes known and nothing was asked before", () => {
+    localStorage.setItem(KEY_A, JSON.stringify([chat("a", "saved earlier")]));
+    const setItem = vi.spyOn(localStorage, "setItem");
+    const removeItem = vi.spyOn(localStorage, "removeItem");
+    renderHook(() => useNoveraHistory(), { wrapper: StrictMode });
+    expect(setItem).not.toHaveBeenCalled();
+    expect(removeItem).not.toHaveBeenCalled();
+  });
+});

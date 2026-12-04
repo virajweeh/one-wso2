@@ -79,6 +79,17 @@ describe("RichAnswer", () => {
     expect(screen.getByText("Done.")).toBeInTheDocument();
   });
 
+  it("a shorter fence inside a code block is shown as code, not taken as its end", () => {
+    const { container } = render(<RichAnswer text={["````", "```", "# literal", "````", "After."].join("\n")} />);
+    expect(container.querySelector("pre")?.textContent).toBe("```\n# literal");
+    expect(screen.getByText("After.")).toBeInTheDocument();
+  });
+
+  it("a fence with a language opens a block, and one with text after it doesn't close one", () => {
+    const { container } = render(<RichAnswer text={["```js", "const a = 1;", "``` not the end", "```"].join("\n")} />);
+    expect(container.querySelector("pre")?.textContent).toBe("const a = 1;\n``` not the end");
+  });
+
   it("an unclosed code block still shows its lines", () => {
     const { container } = render(<RichAnswer text={"```\nline one"} />);
     expect(container.querySelector("pre")?.textContent).toBe("line one");

@@ -16,7 +16,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, getDefaultNormalizer } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Composer, { MAX_QUESTION_LENGTH } from "./Composer";
 
@@ -156,19 +156,26 @@ describe("Composer", () => {
   });
 
   describe("the length limit", () => {
+    // The counter's numbers as the component formats them (toLocaleString), then
+    // normalised as Testing Library normalises the page's text: in French the
+    // thousands are grouped with a narrow no-break space ("1 850").
+    const normalize = getDefaultNormalizer();
+    const counter = (n: number, suffix = "") => normalize(`${n.toLocaleString()} / ${(2000).toLocaleString()}${suffix}`);
+    const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
     it("shows a counter near the limit, and none for a short question", () => {
       const { unmount } = render(<Harness initialDraft="short" />);
-      expect(screen.queryByText(new RegExp(`/ ${(2000).toLocaleString()}`))).not.toBeInTheDocument();
+      expect(screen.queryByText(new RegExp(escape(normalize(`/ ${(2000).toLocaleString()}`))))).not.toBeInTheDocument();
       unmount();
       render(<Harness initialDraft={"x".repeat(1850)} />);
       // Numbers formatted as the component formats them, so any locale passes.
-      expect(screen.getByText(`${(1850).toLocaleString()} / ${(2000).toLocaleString()}`)).toBeInTheDocument();
+      expect(screen.getByText(counter(1850))).toBeInTheDocument();
     });
 
     it("a question over the limit (set from code) can't be sent, and the counter says why", async () => {
       const onSend = vi.fn();
       render(<Harness initialDraft={"x".repeat(2100)} onSend={onSend} />);
-      expect(screen.getByText(`${(2100).toLocaleString()} / ${(2000).toLocaleString()} — too long to send`)).toBeInTheDocument();
+      expect(screen.getByText(counter(2100, " — too long to send"))).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
       screen.getByRole("textbox", { name: "Message Novera" }).focus();
       await userEvent.setup().keyboard("{Enter}");

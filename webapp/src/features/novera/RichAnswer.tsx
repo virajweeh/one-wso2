@@ -16,6 +16,7 @@
 
 import type { ReactNode } from "react";
 import { Box, Link, Typography } from "@wso2/oxygen-ui";
+import { closesFence, opensFence } from "./answerText";
 
 // Answer text is black (white in dark mode), matching the rest of the chat.
 // The theme's text colour, readable on every One WSO2 theme and mode.
@@ -42,7 +43,6 @@ const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 // A line indented this much or more under a list item belongs to that item.
 const INDENT = /^\s{2,}\S/;
 const HEADING = /^\s*#{1,4}\s+(.*)$/;
-const FENCE = /^\s*```/;
 
 const isList = (b: Block | undefined): b is Extract<Block, { kind: "ul" | "ol" }> =>
   b?.kind === "ul" || b?.kind === "ol";
@@ -61,10 +61,13 @@ function toBlocks(text: string): Block[] {
     para = [];
   };
   let code: string[] | null = null;
+  // The open block's fence length: only a fence at least as long closes it, so
+  // a shorter one inside ("```" in a "````" block) is shown as code.
+  let fence = 0;
   for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
     // Inside a ``` block every line is kept as written, until the closing fence.
     if (code) {
-      if (FENCE.test(raw)) {
+      if (closesFence(raw, fence)) {
         blocks.push({ kind: "code", text: code.join("\n") });
         code = null;
       } else {
@@ -72,9 +75,11 @@ function toBlocks(text: string): Block[] {
       }
       continue;
     }
-    if (FENCE.test(raw)) {
+    const opened = opensFence(raw);
+    if (opened) {
       flushPara();
       code = [];
+      fence = opened;
       continue;
     }
     const line = raw.trimEnd();

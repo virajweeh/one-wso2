@@ -28,6 +28,20 @@ describe("answerPlainText", () => {
     const md = ["Run:", "```", "# install dependencies", "**not bold** [not](a-link)", "```", "**Done**"].join("\n");
     expect(answerPlainText(md)).toBe(["Run:", "# install dependencies", "**not bold** [not](a-link)", "Done"].join("\n"));
   });
+
+  it("keeps the indentation of an answer's first and last code lines", () => {
+    const md = ["", "```", "    npm install", "      --save  ", "```", ""].join("\n");
+    expect(answerPlainText(md)).toBe(["    npm install", "      --save  "].join("\n"));
+  });
+
+  it("removes bold that holds an asterisk, as the answer shows it", () => {
+    expect(answerPlainText("The result is **2 * 3** here.")).toBe("The result is 2 * 3 here.");
+  });
+
+  it("a shorter fence inside a code block is copied as code, not taken as its end", () => {
+    const md = ["````", "```", "# literal", "````", "**After**"].join("\n");
+    expect(answerPlainText(md)).toBe(["```", "# literal", "After"].join("\n"));
+  });
 });
 
 describe("messageTime", () => {

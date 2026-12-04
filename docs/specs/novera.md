@@ -91,8 +91,14 @@ asked once, then removed from the history entry, so a reload or Back does not as
 - **Wiped on sign-out** (`SIGNING_OUT_EVENT`), for every account on the browser. Nothing is saved after
   it, so a late answer cannot write the history back. Other open tabs read the history back from
   storage whenever another tab changes it (so they clear when it is removed), and every change is applied
-  to the latest saved list rather than a tab's own copy, so one tab never overwrites another's newer chats.
-  Storage failures are logged (the operation and error type only, never chat text or the account).
+  to the latest saved list rather than a tab's own copy, so a tab doesn't overwrite another's newer chats.
+  Each change reads and saves in one step; `localStorage` has no locking between tabs, so two tabs saving
+  in the same instant can still lose one change (last writer wins). Becoming signed in saves only the
+  chats asked before then, the same way, and writes nothing when there were none.
+- **Storage full or blocked:** if a save fails, that tab keeps its chats in memory for the rest of the
+  session (the open chat and its answer stay), and stops saving and reading storage back, so it never
+  brings back a chat another tab deleted. Storage failures are logged once per save (the operation and
+  error type only, never chat text or the account).
 - **Validated when loaded:** each chat and message is checked in full; a malformed record is dropped
   and the rest are kept.
 - **Kept short:** at most 50 chats; each keeps its latest 100 messages; and the whole history stays
