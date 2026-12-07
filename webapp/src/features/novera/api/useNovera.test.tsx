@@ -20,13 +20,24 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const post = vi.fn();
-const fetchWithReauth = vi.fn();
 let configured = true;
-vi.mock("@api/http", () => ({
+// The real http module (fetchWithReauth included), with only authedPost stubbed.
+vi.mock("@api/http", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@api/http")>()),
   authedPost: (...args: unknown[]) => post(...args),
-  fetchWithReauth: (...args: unknown[]) => fetchWithReauth(...args),
 }));
 vi.mock("@hooks/useAccessToken", () => ({ useAccessToken: () => async () => "the-token" }));
+// The app's session machinery, which a /health 401 must never reach.
+const noteUnauthorized = vi.fn();
+const refreshAccessToken = vi.fn();
+vi.mock("@api/tokenExpiry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@api/tokenExpiry")>()),
+  noteUnauthorized: (...args: unknown[]) => noteUnauthorized(...args),
+}));
+vi.mock("@api/authBridge", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@api/authBridge")>()),
+  refreshAccessToken: (...args: unknown[]) => refreshAccessToken(...args),
+}));
 vi.mock("@config/apiConfig", () => ({
   isNoveraConfigured: () => configured,
   noveraUrls: { chat: "https://novera.example/chat", health: "https://novera.example/health" },
@@ -41,7 +52,6 @@ function wrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   post.mockReset();
-  fetchWithReauth.mockReset();
   configured = true;
 });
 afterEach(() => vi.restoreAllMocks());
@@ -94,33 +104,39 @@ describe("useNoveraChat", () => {
 
 describe("useNoveraAvailability", () => {
   it("is available when configured and /health answers, asked with the user's token", async () => {
-    fetchWithReauth.mockResolvedValue(new Response("ok"));
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     expect(result.current.checking).toBe(true);
     await waitFor(() => expect(result.current.available).toBe(true));
-    // Through fetchWithReauth, which adds "Authorization: Bearer <token>": an
-    // API gateway answers 401 to a /health without one.
-    expect(fetchWithReauth).toHaveBeenCalledWith("https://novera.example/health", {}, "the-token");
+    // An API gateway answers 401 to a /health without a token.
+    expect(fetchMock).toHaveBeenCalledWith("https://novera.example/health", {
+      headers: { Authorization: "Bearer the-token" },
+    });
   });
 
   it("is not available when /health fails", async () => {
-    fetchWithReauth.mockResolvedValue(new Response("down", { status: 503 }));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("down", { status: 503 }));
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     await waitFor(() => expect(result.current.checking).toBe(false), { timeout: 4000 });
     expect(result.current.available).toBe(false);
   });
 
-  it("is not available when the gateway refuses the token (401)", async () => {
-    fetchWithReauth.mockResolvedValue(new Response("", { status: 401 }));
+  it("a 401 from the gateway only means not available: no session check, no token refresh", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 401 }));
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     await waitFor(() => expect(result.current.checking).toBe(false), { timeout: 4000 });
     expect(result.current.available).toBe(false);
+    // Not counted towards the app's "several backends refuse us" check, so it
+    // can't start a refresh or the session-expired dialog.
+    expect(noteUnauthorized).not.toHaveBeenCalled();
+    expect(refreshAccessToken).not.toHaveBeenCalled();
   });
 
   it("asks nothing when Novera is not configured", () => {
     configured = false;
+    const fetchMock = vi.spyOn(globalThis, "fetch");
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     expect(result.current).toEqual({ available: false, checking: false });
-    expect(fetchWithReauth).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

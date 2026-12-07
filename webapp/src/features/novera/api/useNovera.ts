@@ -15,7 +15,7 @@
 // under the License.
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { authedPost, fetchWithReauth } from "@api/http";
+import { authedPost } from "@api/http";
 import { isNoveraConfigured, noveraUrls } from "@config/apiConfig";
 import { useAccessToken } from "@hooks/useAccessToken";
 
@@ -94,6 +94,11 @@ export function useNoveraChat() {
 // instead of failing on the first question. Sent with the user's token, as the
 // chat is: behind an API gateway (Choreo) every path, /health included, needs
 // one, and without it the check fails with 401 and Novera reads as unavailable.
+//
+// Only a reachability check, so a plain fetch, not fetchWithReauth: a 401 here
+// just means "not available". It is never counted towards the app's session
+// check (noteUnauthorized), so it can't start a token refresh or the
+// session-expired dialog; it runs as Novera opens, without the user asking.
 export function useNoveraAvailability(enabled: boolean) {
   const configured = isNoveraConfigured();
   const getAccessToken = useAccessToken();
@@ -101,7 +106,9 @@ export function useNoveraAvailability(enabled: boolean) {
     queryKey: ["novera", "health"],
     enabled: enabled && configured,
     queryFn: async () => {
-      const res = await fetchWithReauth(noveraUrls.health, {}, await getAccessToken());
+      const res = await fetch(noveraUrls.health, {
+        headers: { Authorization: `Bearer ${await getAccessToken()}` },
+      });
       if (!res.ok) throw new Error(`Novera health check failed (${res.status})`);
       return true;
     },
