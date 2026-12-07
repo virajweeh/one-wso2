@@ -20,8 +20,12 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const post = vi.fn();
+const fetchWithReauth = vi.fn();
 let configured = true;
-vi.mock("@api/http", () => ({ authedPost: (...args: unknown[]) => post(...args) }));
+vi.mock("@api/http", () => ({
+  authedPost: (...args: unknown[]) => post(...args),
+  fetchWithReauth: (...args: unknown[]) => fetchWithReauth(...args),
+}));
 vi.mock("@hooks/useAccessToken", () => ({ useAccessToken: () => async () => "the-token" }));
 vi.mock("@config/apiConfig", () => ({
   isNoveraConfigured: () => configured,
@@ -37,6 +41,7 @@ function wrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   post.mockReset();
+  fetchWithReauth.mockReset();
   configured = true;
 });
 afterEach(() => vi.restoreAllMocks());
@@ -88,16 +93,25 @@ describe("useNoveraChat", () => {
 });
 
 describe("useNoveraAvailability", () => {
-  it("is available when configured and /health answers", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  it("is available when configured and /health answers, asked with the user's token", async () => {
+    fetchWithReauth.mockResolvedValue(new Response("ok"));
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     expect(result.current.checking).toBe(true);
     await waitFor(() => expect(result.current.available).toBe(true));
-    expect(fetchMock).toHaveBeenCalledWith("https://novera.example/health");
+    // Through fetchWithReauth, which adds "Authorization: Bearer <token>": an
+    // API gateway answers 401 to a /health without one.
+    expect(fetchWithReauth).toHaveBeenCalledWith("https://novera.example/health", {}, "the-token");
   });
 
   it("is not available when /health fails", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("down", { status: 503 }));
+    fetchWithReauth.mockResolvedValue(new Response("down", { status: 503 }));
+    const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
+    await waitFor(() => expect(result.current.checking).toBe(false), { timeout: 4000 });
+    expect(result.current.available).toBe(false);
+  });
+
+  it("is not available when the gateway refuses the token (401)", async () => {
+    fetchWithReauth.mockResolvedValue(new Response("", { status: 401 }));
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     await waitFor(() => expect(result.current.checking).toBe(false), { timeout: 4000 });
     expect(result.current.available).toBe(false);
@@ -105,9 +119,8 @@ describe("useNoveraAvailability", () => {
 
   it("asks nothing when Novera is not configured", () => {
     configured = false;
-    const fetchMock = vi.spyOn(globalThis, "fetch");
     const { result } = renderHook(() => useNoveraAvailability(true), { wrapper });
     expect(result.current).toEqual({ available: false, checking: false });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchWithReauth).not.toHaveBeenCalled();
   });
 });

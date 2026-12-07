@@ -109,8 +109,9 @@ asked once, then removed from the history entry, so a reload or Back does not as
 ## 5. Auth
 
 - **Calls:** `POST {ONE_WSO2_NOVERA_URL}/chat` with `{ message, session_id?, context: { channel:
-  "onewso2_web", timezone } }`, and `GET {ONE_WSO2_NOVERA_URL}/health`. A chat request is not retried:
-  each attempt is a full model call.
+  "onewso2_web", timezone } }`, and `GET {ONE_WSO2_NOVERA_URL}/health`, both with the token below (behind
+  an API gateway every path needs one; a `/health` refused with 401 reads as "not available"). A chat
+  request is not retried: each attempt is a full model call.
 - **Token:** the user's One WSO2 Asgardeo access token, the same one every One WSO2 backend receives.
   Audience: the One WSO2 client ID; scopes `openid email groups profile`.
 - **The orchestrator** verifies it (signature via the Asgardeo JWKS; `exp`, `iss`, `aud`), does not
