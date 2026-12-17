@@ -3538,3 +3538,12 @@ export const noveraUrls = {
   // POST { message, session_id?, context: { channel, timezone } }
   chat: `${noveraUrl}/chat`,
 };
+
+// Ask Novera over the orchestrator's WebSocket (/chat/ws) instead of POST /chat:
+// progress lines while it works, no gateway request timeout. Off unless the
+// deployment says true; when the socket can't be opened, questions go over REST.
+export const noveraWebSocketEnabled: boolean = window.config?.ONE_WSO2_NOVERA_WEBSOCKET === true;
+
+// The WebSocket endpoint's own URL, when the deployment gives Novera's socket a
+// separate (wss://) endpoint; empty means "derive it from ONE_WSO2_NOVERA_URL".
+export const noveraWebSocketUrl: string = (window.config?.ONE_WSO2_NOVERA_WS_URL ?? "").trim();

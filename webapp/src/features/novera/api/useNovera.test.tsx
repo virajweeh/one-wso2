@@ -28,7 +28,10 @@ vi.mock("@api/http", async (importOriginal) => ({
 vi.mock("@hooks/useAccessToken", () => ({ useAccessToken: () => async () => "the-token" }));
 vi.mock("@config/apiConfig", () => ({
   isNoveraConfigured: () => configured,
+  noveraUrl: "https://novera.example",
   noveraUrls: { chat: "https://novera.example/chat" },
+  noveraWebSocketEnabled: false,
+  noveraWebSocketUrl: "",
 }));
 
 import { HttpError, RequestTimeoutError } from "@api/http";

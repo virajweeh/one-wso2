@@ -88,6 +88,8 @@ export default function NoveraChatWindow({
   const currentId = onChatChange ? (chatId ?? null) : ownChatId;
   const setCurrentId = onChatChange ?? setOwnChatId;
   const [pendingChatId, setPendingChatId] = useState<string | null>(null);
+  // The latest progress line for the pending question ("Searching policies…"), over the WebSocket.
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   // The chat deleted last, offered back by "Undo" for a few seconds.
   const [deleted, setDeleted] = useState<Chat | null>(null);
@@ -146,6 +148,7 @@ export default function NoveraChatWindow({
 
     const target = id;
     setPendingChatId(target);
+    setProgressText(null);
     // The answer is taken from the request's own promise (mutateAsync), not from
     // callbacks passed to mutate(). TanStack Query calls mutate()'s callbacks only
     // while this component is subscribed to the request. A question handed in
@@ -155,7 +158,7 @@ export default function NoveraChatWindow({
     // answer arrived but onSuccess/onSettled never ran and "Thinking…" stayed
     // forever. The promise always settles.
     ask
-      .mutateAsync({ question, sessionId })
+      .mutateAsync({ question, sessionId, onStatus: setProgressText })
       .then((res) =>
         updateChat(target, (c) => ({
           ...c,
@@ -169,7 +172,10 @@ export default function NoveraChatWindow({
           messages: [...c.messages, message({ role: "novera", text: noveraErrorText(err), error: true })],
         })),
       )
-      .finally(() => setPendingChatId(null));
+      .finally(() => {
+        setPendingChatId(null);
+        setProgressText(null);
+      });
   };
 
   // A question from the search starts a new chat as the window opens. When
@@ -263,6 +269,7 @@ export default function NoveraChatWindow({
           available={available}
           busy={busy}
           pending={busy && pendingChatId === current?.id}
+          pendingText={progressText ?? undefined}
           onAsk={(text) => send(text, null)}
           // A link in an answer ("Open the Leave app") opens that One WSO2 page,
           // which replaces the chat; the chat keeps its place for next time.

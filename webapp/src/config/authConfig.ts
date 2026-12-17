@@ -246,6 +246,12 @@ declare global {
       ONE_WSO2_LEGAL_BACKEND_URL?: string;
       // Novera, WSO2's digital assistant (the agent orchestrator's /chat).
       ONE_WSO2_NOVERA_URL?: string;
+      // true: ask Novera over its WebSocket (/chat/ws), falling back to POST /chat.
+      ONE_WSO2_NOVERA_WEBSOCKET?: boolean;
+      // Novera's WebSocket endpoint when it has its own URL (e.g. a separate wss://
+      // gateway endpoint): the endpoint's base, or the full .../chat/ws URL.
+      // Absent: derived from ONE_WSO2_NOVERA_URL.
+      ONE_WSO2_NOVERA_WS_URL?: string;
       // Features built but not yet released — see @config/previewFeatures.
       // Absent or false hides the feature, so a deployment that says nothing
       // shows nothing. Typed loosely here and narrowed by `PreviewFeature` at

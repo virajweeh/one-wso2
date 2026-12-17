@@ -17,8 +17,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { authedPost, HttpError, humanizeHttpError, RequestTimeoutError } from "@api/http";
 import { isNetworkFailure } from "@api/errors";
-import { isNoveraConfigured, noveraUrls } from "@config/apiConfig";
+import { isNoveraConfigured, noveraUrl, noveraUrls, noveraWebSocketEnabled, noveraWebSocketUrl } from "@config/apiConfig";
 import { useAccessToken } from "@hooks/useAccessToken";
+import { askOverSocket, SocketUnavailableError, type SocketAnswer } from "./noveraSocket";
 
 // Novera talks to the agent orchestrator directly, with the user's token, on
 // One WSO2's channel. The orchestrator's channel config decides what Novera may
@@ -32,6 +33,9 @@ export const NOVERA_CHANNEL = "onewso2_web";
 
 /** How long a question may take before it fails with a timeout error. */
 export const CHAT_TIMEOUT_MS = 120_000;
+
+/** The same limit over the WebSocket, where no gateway cuts the request short. */
+export const SOCKET_TIMEOUT_MS = 300_000;
 
 /** The orchestrator's bucket when it refuses a question as out of scope. */
 const OUT_OF_SCOPE = "OUT_OF_SCOPE";
@@ -47,6 +51,8 @@ export interface NoveraReply {
 export interface NoveraQuestion {
   question: string;
   sessionId?: string;
+  /** Progress lines while the answer is on its way (WebSocket only). */
+  onStatus?: (text: string) => void;
 }
 
 /** The viewer's IANA timezone, so Novera reads dates ("next Monday") correctly. */
@@ -64,22 +70,43 @@ export function useNoveraChat() {
   const getAccessToken = useAccessToken();
   return useMutation<NoveraReply, Error, NoveraQuestion>({
     retry: false,
-    mutationFn: async ({ question, sessionId }) => {
+    mutationFn: async ({ question, sessionId, onStatus }) => {
       const token = await getAccessToken();
       const timezone = viewerTimezone();
-      const data = await authedPost<{ response?: unknown; session_id?: unknown; bucket?: unknown } | null>(
-        noveraUrls.chat,
-        token,
-        {
-          message: question,
-          ...(sessionId ? { session_id: sessionId } : {}),
-          context: { channel: NOVERA_CHANNEL, ...(timezone ? { timezone } : {}) },
-        },
-        undefined,
-        // A generous limit, so one stuck request can't block Send for good: it
-        // ends with the usual "didn't answer in time" error, shown in the chat.
-        { timeoutMs: CHAT_TIMEOUT_MS },
-      );
+      const body = {
+        message: question,
+        ...(sessionId ? { session_id: sessionId } : {}),
+        context: { channel: NOVERA_CHANNEL, ...(timezone ? { timezone } : {}) },
+      };
+      let data: SocketAnswer | null = null;
+      let sent = false;
+      if (noveraWebSocketEnabled) {
+        try {
+          data = await askOverSocket({
+            noveraUrl,
+            webSocketUrl: noveraWebSocketUrl || undefined,
+            token,
+            body,
+            onStatus,
+            timeoutMs: SOCKET_TIMEOUT_MS,
+          });
+          sent = true;
+        } catch (err) {
+          // Only a socket that never opened falls back: the question wasn't sent.
+          if (!(err instanceof SocketUnavailableError)) throw err;
+        }
+      }
+      if (!sent) {
+        data = await authedPost<SocketAnswer | null>(
+          noveraUrls.chat,
+          token,
+          body,
+          undefined,
+          // A generous limit, so one stuck request can't block Send for good: it
+          // ends with the usual "didn't answer in time" error, shown in the chat.
+          { timeoutMs: CHAT_TIMEOUT_MS },
+        );
+      }
       const answer = typeof data?.response === "string" ? data.response.trim() : "";
       if (!answer) throw new Error("Novera returned an empty answer.");
       return {

@@ -230,6 +230,8 @@ interface ChatMessagesProps {
   busy: boolean;
   /** A question in this chat is waiting for its answer. */
   pending: boolean;
+  /** What Novera is doing while it is pending ("Searching policies…"); "Thinking…" when absent. */
+  pendingText?: string;
   /** Asks a starter question, in a new chat. */
   onAsk: (text: string) => void;
   /** Opens an in-app link from an answer. */
@@ -246,6 +248,7 @@ export default function ChatMessages({
   available,
   busy,
   pending,
+  pendingText,
   onAsk,
   onOpenLink,
 }: ChatMessagesProps): JSX.Element {
@@ -271,7 +274,7 @@ export default function ChatMessages({
             <NoveraMark size={26} />
             <TypingDots />
             <Typography variant="body2" color="text.secondary">
-              Thinking…
+              {pendingText ?? "Thinking…"}
             </Typography>
           </Box>
         )}

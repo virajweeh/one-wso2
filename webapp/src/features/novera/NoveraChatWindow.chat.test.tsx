@@ -71,13 +71,13 @@ describe("NoveraChatWindow: a conversation", () => {
     const user = userEvent.setup();
     await user.type(composer(), "First question{Enter}");
     expect(await screen.findByText("First answer.")).toBeInTheDocument();
-    expect(novera.ask).toHaveBeenLastCalledWith({ question: "First question", sessionId: undefined });
+    expect(novera.ask).toHaveBeenLastCalledWith(expect.objectContaining({ question: "First question", sessionId: undefined }));
     expect(screen.getByText("First question", { selector: "#novera-chat-title" })).toBeInTheDocument();
 
     await user.type(composer(), "Second question{Enter}");
     expect(await screen.findByText("Second answer.")).toBeInTheDocument();
     // The follow-up carries Novera's session; an answer without one keeps it.
-    expect(novera.ask).toHaveBeenLastCalledWith({ question: "Second question", sessionId: "s1" });
+    expect(novera.ask).toHaveBeenLastCalledWith(expect.objectContaining({ question: "Second question", sessionId: "s1" }));
   });
 
   it("when Novera can't be reached, the chat says so in plain words, not the browser's", async () => {
@@ -129,7 +129,9 @@ describe("NoveraChatWindow: a question from the search", () => {
     novera.ask.mockResolvedValue({ answer: "Answered.", outOfScope: false });
     renderChat({ question: "From the search", nonce: 1 });
     // Sent as the window opens: the question shows, then the answer.
-    expect(novera.ask).toHaveBeenCalledWith({ question: "From the search", sessionId: undefined });
+    expect(novera.ask).toHaveBeenCalledWith(
+      expect.objectContaining({ question: "From the search", sessionId: undefined }),
+    );
     expect(await screen.findByText("Answered.")).toBeInTheDocument();
   });
 
